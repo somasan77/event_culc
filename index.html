@@ -1,0 +1,1906 @@
+```html
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>イベント集金・精算アプリ</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #f1f5f9;
+      color: #0f172a;
+      -webkit-tap-highlight-color: transparent;
+      padding-bottom: 84px;
+    }
+
+    /* スクロールバー非表示（横スクロールチップ用） */
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    /* ボトムシート風アニメーション */
+    @keyframes slideUp {
+      from { transform: translateY(100%); opacity: 0.5; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+    .animate-slide-up {
+      animation: slideUp 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    /* 印刷用スタイル（A4横向き1枚に収める） */
+    @media print {
+      @page {
+        size: A4 landscape;
+        margin: 8mm;
+      }
+      body {
+        background: #ffffff !important;
+        padding-bottom: 0 !important;
+        margin: 0 !important;
+        color: #000000 !important;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+      .no-print {
+        display: none !important;
+      }
+      #print-only-container {
+        display: block !important;
+        width: 100% !important;
+      }
+      .print-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 8.5pt;
+        line-height: 1.25;
+      }
+      .print-table th, .print-table td {
+        border: 1px solid #334155;
+        padding: 2px 4px;
+        text-align: center;
+        white-space: nowrap;
+      }
+      .print-table th {
+        background-color: #e2e8f0 !important;
+        font-weight: 700;
+      }
+      .print-table .text-left { text-align: left; }
+      .print-table .text-right { text-align: right; }
+      .print-table .total-row td {
+        background-color: #f1f5f9 !important;
+        font-weight: 700;
+        border-top: 2px solid #0f172a;
+      }
+    }
+  </style>
+</head>
+<body class="antialiased selection:bg-blue-100">
+
+  <!-- ==================== ヘッダー ==================== -->
+  <header class="no-print sticky top-0 z-30 bg-slate-900 text-white shadow-md">
+    <div class="max-w-2xl mx-auto px-4 py-3 flex items-center justify-between">
+      <div class="flex items-center gap-2">
+        <div class="w-8 h-8 rounded-lg bg-blue-500 flex items-center justify-center font-bold text-sm shadow-inner">
+          ¥
+        </div>
+        <div>
+          <h1 class="text-base font-bold leading-tight tracking-tight">イベント集金・精算</h1>
+          <p id="header-subtitle" class="text-[11px] text-slate-300 leading-tight">ローカル自動保存</p>
+        </div>
+      </div>
+      <div id="header-event-badge" class="text-xs bg-slate-800 border border-slate-700 px-2.5 py-1 rounded-full text-slate-200 max-w-[160px] truncate">
+        読込中...
+      </div>
+    </div>
+  </header>
+
+  <!-- ==================== メインコンテンツ ==================== -->
+  <main class="no-print max-w-2xl mx-auto px-3 pt-3 pb-6">
+
+    <!-- ===== タブ1: 精算・入力 ===== -->
+    <section id="tab-settlement" class="space-y-3">
+      <!-- イベント選択バー -->
+      <div class="bg-white rounded-2xl p-3 shadow-sm border border-slate-200/80 space-y-2.5">
+        <div class="flex items-center gap-2">
+          <select id="event-selector" onchange="handleEventChange(this.value)" class="flex-1 bg-slate-50 border border-slate-300 text-slate-800 text-sm font-bold rounded-xl px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500">
+          </select>
+          <button onclick="openNewEventModal()" class="shrink-0 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white text-xs font-bold px-3 py-2.5 rounded-xl shadow-sm transition">
+            ＋新規
+          </button>
+          <button onclick="duplicateCurrentEvent()" class="shrink-0 bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 text-xs font-bold px-3 py-2.5 rounded-xl border border-slate-200 transition">
+            複製
+          </button>
+        </div>
+      </div>
+
+      <!-- サマリーカード -->
+      <div class="bg-gradient-to-br from-slate-800 to-slate-900 text-white rounded-2xl p-4 shadow-md space-y-3">
+        <div class="flex items-baseline justify-between">
+          <div>
+            <p class="text-xs text-slate-300 font-medium">最終請求額 合計</p>
+            <p id="sum-final" class="text-2xl font-bold tracking-tight mt-0.5">¥0</p>
+          </div>
+          <div class="text-right">
+            <p class="text-[11px] text-slate-400">費用合計 <span id="sum-gross" class="text-slate-200 font-semibold">¥0</span></p>
+            <p id="sum-deduction-row" class="text-[11px] text-amber-300">積立控除 <span id="sum-deduction" class="font-semibold">-¥0</span></p>
+          </div>
+        </div>
+
+        <!-- 集金進捗バー -->
+        <div class="space-y-1.5 pt-2 border-t border-slate-700/80">
+          <div class="flex items-center justify-between text-xs">
+            <span class="text-emerald-400 font-semibold">集金済: <span id="sum-paid">¥0</span> (<span id="count-paid">0</span>/<span id="count-total">0</span>件)</span>
+            <span class="text-amber-300 font-semibold">未回収: <span id="sum-unpaid">¥0</span></span>
+          </div>
+          <div class="w-full h-2.5 bg-slate-700 rounded-full overflow-hidden">
+            <div id="paid-progress-bar" class="h-full bg-emerald-400 rounded-full transition-all duration-300" style="width: 0%"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- フィルタエリア -->
+      <div class="space-y-2">
+        <div id="grade-filter-chips" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+          <!-- JSで生成 -->
+        </div>
+        <div class="flex items-center justify-between px-1">
+          <span id="filtered-count-label" class="text-xs text-slate-500 font-medium">表示中: 0家庭</span>
+          <label class="inline-flex items-center gap-2 cursor-pointer select-none bg-white px-3 py-1.5 rounded-full border border-slate-200 shadow-sm">
+            <input type="checkbox" id="filter-unpaid-only" onchange="renderSettlementTab()" class="w-4 h-4 rounded text-blue-600 focus:ring-blue-500">
+            <span class="text-xs font-bold text-slate-700">未集金のみ</span>
+          </label>
+        </div>
+      </div>
+
+      <!-- 家庭カード一覧 -->
+      <div id="member-cards-container" class="space-y-2.5">
+        <!-- JSで生成 -->
+      </div>
+    </section>
+
+    <!-- ===== タブ2: 項目・単価設定 ===== -->
+    <section id="tab-settings" class="hidden space-y-4">
+      <!-- イベント基本情報 -->
+      <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-3">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+          <h2 class="text-sm font-bold text-slate-800">イベント基本設定</h2>
+          <button onclick="confirmDeleteCurrentEvent()" class="text-xs text-rose-600 font-bold px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100">
+            このイベントを削除
+          </button>
+        </div>
+
+        <div class="space-y-2.5">
+          <div>
+            <label class="block text-xs font-bold text-slate-600 mb-1">イベント名</label>
+            <input type="text" id="setting-event-name" onchange="updateEventMeta()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-semibold focus:ring-2 focus:ring-blue-500 focus:outline-none">
+          </div>
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">開催日</label>
+              <input type="date" id="setting-event-date" onchange="updateEventMeta()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none">
+            </div>
+            <div class="flex items-end">
+              <label class="w-full flex items-center justify-between bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 cursor-pointer">
+                <span class="text-xs font-bold text-slate-700">積立金控除</span>
+                <input type="checkbox" id="setting-use-deduction" onchange="updateEventMeta()" class="w-5 h-5 rounded text-blue-600 focus:ring-blue-500">
+              </label>
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-600 mb-1">メモ（印刷表のサブタイトル等）</label>
+            <input type="text" id="setting-event-memo" onchange="updateEventMeta()" placeholder="例：積立金控除対応版" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none">
+          </div>
+        </div>
+      </div>
+
+      <!-- 料金項目リスト -->
+      <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-3">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-sm font-bold text-slate-800">料金項目・単価</h2>
+            <p class="text-[11px] text-slate-500">イベントに合わせて自由に追加・編集できます</p>
+          </div>
+          <button onclick="openItemModal(null)" class="bg-blue-600 hover:bg-blue-700 active:scale-95 text-white text-xs font-bold px-3.5 py-2 rounded-xl shadow-sm">
+            ＋項目追加
+          </button>
+        </div>
+
+        <div id="settings-items-list" class="space-y-2.5">
+          <!-- JSで生成 -->
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== タブ3: 人名マスタ ===== -->
+    <section id="tab-members" class="hidden space-y-4">
+      <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-bold text-slate-800">人名マスタ管理</h2>
+            <p class="text-[11px] text-slate-500">登録メンバーは全イベントに自動反映されます</p>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button onclick="openBulkAddModal()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold px-3 py-2 rounded-xl border border-slate-200">
+              一括追加
+            </button>
+            <button onclick="openMemberModal(null)" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-3 py-2 rounded-xl shadow-sm">
+              ＋追加
+            </button>
+          </div>
+        </div>
+
+        <!-- 年度更新・卒団表示 -->
+        <div class="flex items-center justify-between pt-2 border-t border-slate-100 gap-2">
+          <button onclick="confirmAdvanceGrades()" class="bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold px-3 py-2 rounded-xl flex items-center gap-1.5">
+            <span>🎓</span> 一括進級（年度更新）
+          </button>
+          <label class="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 cursor-pointer">
+            <input type="checkbox" id="show-graduated-toggle" onchange="renderMembersTab()" class="w-4 h-4 rounded text-blue-600">
+            <span>卒団を表示</span>
+          </label>
+        </div>
+      </div>
+
+      <!-- 学年別メンバーリスト -->
+      <div id="master-members-list" class="space-y-3">
+        <!-- JSで生成 -->
+      </div>
+    </section>
+
+    <!-- ===== タブ4: 一覧表・印刷 / バックアップ ===== -->
+    <section id="tab-export" class="hidden space-y-4">
+      <!-- 印刷・PDFアクション -->
+      <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-3">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-sm font-bold text-slate-800">全体一覧表・PDF出力</h2>
+            <p class="text-[11px] text-slate-500">A4横向き1枚に収まるレイアウトで印刷・PDF保存できます</p>
+          </div>
+          <button onclick="triggerPrint()" class="bg-blue-600 hover:bg-blue-700 active:scale-95 text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow-sm flex items-center gap-1.5">
+            <span>🖨️</span> 印刷 / PDF保存
+          </button>
+        </div>
+
+        <!-- 横スクロール可能なプレビュー -->
+        <div class="overflow-x-auto border border-slate-200 rounded-xl bg-slate-50 p-2">
+          <div id="screen-table-preview" class="min-w-[700px] text-xs">
+            <!-- JSで生成 -->
+          </div>
+        </div>
+      </div>
+
+      <!-- バックアップ・データ管理 -->
+      <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-3">
+        <h2 class="text-sm font-bold text-slate-800">データバックアップ・復元</h2>
+        <p class="text-xs text-slate-500">機種変更や引き継ぎの際はJSONファイルとして保存・読み込みできます。</p>
+        <div class="grid grid-cols-2 gap-2.5">
+          <button onclick="exportJsonBackup()" class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold py-3 px-3 rounded-xl shadow-sm">
+            ⬇️ JSON書き出し
+          </button>
+          <label class="bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-bold py-3 px-3 rounded-xl text-center cursor-pointer">
+            ⬆️ JSON読み込み
+            <input type="file" id="json-import-input" accept=".json,application/json" onchange="importJsonBackup(event)" class="hidden">
+          </label>
+        </div>
+        <div class="pt-2 border-t border-slate-100">
+          <button onclick="confirmResetSampleData()" class="w-full text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 text-xs font-bold py-2.5 rounded-xl">
+            初期サンプルデータに戻す（リセット）
+          </button>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ==================== 印刷専用コンテナ ==================== -->
+  <div id="print-only-container" class="hidden">
+    <!-- 印刷時にJSで最新テーブルを描画 -->
+  </div>
+
+  <!-- ==================== 下部固定ナビゲーション ==================== -->
+  <nav class="no-print fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 shadow-[0_-2px_10px_rgba(0,0,0,0.05)]">
+    <div class="max-w-2xl mx-auto grid grid-cols-4 h-16">
+      <button onclick="switchTab('settlement')" id="nav-settlement" class="flex flex-col items-center justify-center gap-0.5 text-blue-600 font-bold">
+        <span class="text-lg leading-none">📝</span>
+        <span class="text-[10px]">精算・入力</span>
+      </button>
+      <button onclick="switchTab('settings')" id="nav-settings" class="flex flex-col items-center justify-center gap-0.5 text-slate-400 font-medium">
+        <span class="text-lg leading-none">⚙️</span>
+        <span class="text-[10px]">項目・単価</span>
+      </button>
+      <button onclick="switchTab('members')" id="nav-members" class="flex flex-col items-center justify-center gap-0.5 text-slate-400 font-medium">
+        <span class="text-lg leading-none">👥</span>
+        <span class="text-[10px]">人名マスタ</span>
+      </button>
+      <button onclick="switchTab('export')" id="nav-export" class="flex flex-col items-center justify-center gap-0.5 text-slate-400 font-medium">
+        <span class="text-lg leading-none">📊</span>
+        <span class="text-[10px]">一覧・印刷</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- ==================== モーダル1: 家庭別入力ボトムシート ==================== -->
+  <div id="entry-modal" class="no-print fixed inset-0 z-50 hidden bg-slate-900/60 backdrop-blur-[1px] flex items-end sm:items-center justify-center">
+    <div class="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl max-h-[92vh] flex flex-col shadow-2xl animate-slide-up overflow-hidden">
+      <!-- ヘッダー -->
+      <div class="px-4 py-3.5 bg-slate-900 text-white flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-2">
+          <span id="em-grade-badge" class="text-[11px] font-bold px-2 py-0.5 rounded-md bg-blue-500 text-white">5年</span>
+          <h3 id="em-member-name" class="text-base font-bold">氏名</h3>
+        </div>
+        <button onclick="closeEntryModal()" class="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 flex items-center justify-center text-slate-300 font-bold">
+          ✕
+        </button>
+      </div>
+
+      <!-- スクロール領域 -->
+      <div class="p-4 overflow-y-auto space-y-4 flex-1 bg-slate-50">
+        <!-- 参加人数セクション -->
+        <div class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm space-y-3">
+          <div class="flex items-center justify-between">
+            <h4 class="text-xs font-bold text-slate-700">基本の参加人数</h4>
+            <button onclick="applyAttendanceToAllItems()" class="bg-blue-50 hover:bg-blue-100 active:scale-95 text-blue-700 border border-blue-200 text-xs font-bold px-3 py-1.5 rounded-xl transition">
+              ⚡ 全項目に一括反映
+            </button>
+          </div>
+          <div id="em-attendance-steppers" class="grid grid-cols-2 gap-2">
+            <!-- JSで4区分ステッパーを生成 -->
+          </div>
+        </div>
+
+        <!-- 各項目入力セクション -->
+        <div class="space-y-2.5">
+          <h4 class="text-xs font-bold text-slate-600 px-1">項目別の内訳入力</h4>
+          <div id="em-items-container" class="space-y-2.5">
+            <!-- JSで生成 -->
+          </div>
+        </div>
+
+        <!-- 積立金控除セクション -->
+        <div id="em-deduction-section" class="bg-amber-50/70 rounded-2xl p-3.5 border border-amber-200 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <h4 class="text-xs font-bold text-amber-900">積立金控除額</h4>
+            <div class="flex items-center gap-1.5">
+              <button onclick="setEntryDeduction(0)" class="text-[11px] font-bold bg-white border border-amber-300 text-amber-800 px-2 py-1 rounded-lg active:scale-95">¥0</button>
+              <button onclick="setEntryDeduction(4000)" class="text-[11px] font-bold bg-white border border-amber-300 text-amber-800 px-2 py-1 rounded-lg active:scale-95">¥4,000</button>
+              <button onclick="setEntryDeduction(8000)" class="text-[11px] font-bold bg-white border border-amber-300 text-amber-800 px-2 py-1 rounded-lg active:scale-95">¥8,000</button>
+            </div>
+          </div>
+          <div class="relative">
+            <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 font-bold text-sm">¥</span>
+            <input type="number" id="em-deduction-input" min="0" step="100" oninput="onEntryDeductionChange(this.value)" class="w-full bg-white border border-amber-300 rounded-xl pl-7 pr-3 py-2.5 text-base font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-400">
+          </div>
+        </div>
+      </div>
+
+      <!-- フッター（リアルタイム集計＆LINEコピー） -->
+      <div class="p-3.5 bg-white border-t border-slate-200 shrink-0 space-y-2.5 shadow-[0_-4px_12px_rgba(0,0,0,0.06)]">
+        <div class="flex items-center justify-between">
+          <div class="text-xs text-slate-500">
+            小計 <span id="em-subtotal" class="font-bold text-slate-700">¥0</span>
+            <span id="em-deduction-display" class="ml-1.5 text-amber-600 font-bold">- ¥0</span>
+          </div>
+          <div class="text-right">
+            <span class="text-[11px] text-slate-500 mr-1">最終請求</span>
+            <span id="em-final-total" class="text-xl font-bold text-blue-700">¥0</span>
+          </div>
+        </div>
+        <div class="grid grid-cols-5 gap-2">
+          <button onclick="copyLineMessage()" class="col-span-3 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-xs font-bold py-3 rounded-xl shadow-sm flex items-center justify-center gap-1.5">
+            <span>💬</span> LINE用 請求文コピー
+          </button>
+          <button onclick="closeEntryModal()" class="col-span-2 bg-slate-800 hover:bg-slate-900 active:scale-95 text-white text-xs font-bold py-3 rounded-xl">
+            完了して閉じる
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== モーダル2: 項目追加・編集 ==================== -->
+  <div id="item-modal" class="no-print fixed inset-0 z-50 hidden bg-slate-900/60 flex items-end sm:items-center justify-center">
+    <div class="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl animate-slide-up">
+      <div class="flex items-center justify-between">
+        <h3 id="item-modal-title" class="text-base font-bold text-slate-800">項目の編集</h3>
+        <button onclick="closeModal('item-modal')" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 font-bold">✕</button>
+      </div>
+      <div class="space-y-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">項目名</label>
+          <input type="text" id="im-name" placeholder="例：①グラウンド、⑤夕食" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-semibold">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">計算タイプ</label>
+          <select id="im-type" onchange="toggleItemPriceInputs()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-semibold">
+            <option value="fixed">世帯定額（行くならON：1世帯あたり）</option>
+            <option value="unit">一律単価（個数・人数 × 単価）</option>
+            <option value="category">区分別単価（中学生以上/小学生/未就学/3歳以下）</option>
+          </select>
+        </div>
+        <div id="im-single-price-wrap">
+          <label class="block text-xs font-bold text-slate-600 mb-1">単価（円）</label>
+          <input type="number" id="im-price" min="0" step="10" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-bold">
+        </div>
+        <div id="im-category-prices-wrap" class="hidden grid grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">中学生以上 (円)</label>
+            <input type="number" id="im-price-adult" min="0" step="10" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold">
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">小学生 (円)</label>
+            <input type="number" id="im-price-elem" min="0" step="10" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold">
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">未就学 (円)</label>
+            <input type="number" id="im-price-preschool" min="0" step="10" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold">
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">3歳以下 (円)</label>
+            <input type="number" id="im-price-infant" min="0" step="10" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold">
+          </div>
+        </div>
+      </div>
+      <div class="flex gap-2 pt-2">
+        <button onclick="closeModal('item-modal')" class="flex-1 bg-slate-100 text-slate-700 font-bold text-xs py-3 rounded-xl">キャンセル</button>
+        <button onclick="saveItemModal()" class="flex-1 bg-blue-600 text-white font-bold text-xs py-3 rounded-xl shadow-sm">保存する</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== モーダル3: メンバー追加・編集 ==================== -->
+  <div id="member-modal" class="no-print fixed inset-0 z-50 hidden bg-slate-900/60 flex items-end sm:items-center justify-center">
+    <div class="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl animate-slide-up">
+      <div class="flex items-center justify-between">
+        <h3 id="member-modal-title" class="text-base font-bold text-slate-800">メンバー登録</h3>
+        <button onclick="closeModal('member-modal')" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 font-bold">✕</button>
+      </div>
+      <div class="space-y-3">
+        <div class="grid grid-cols-3 gap-2">
+          <div class="col-span-1">
+            <label class="block text-xs font-bold text-slate-600 mb-1">学年・区分</label>
+            <select id="mm-grade" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2.5 text-sm font-semibold">
+              <option value="6年">6年</option>
+              <option value="5年">5年</option>
+              <option value="4年">4年</option>
+              <option value="3年">3年</option>
+              <option value="2年">2年</option>
+              <option value="1年">1年</option>
+              <option value="コーチ">コーチ</option>
+              <option value="その他">その他</option>
+              <option value="卒団">卒団</option>
+            </select>
+          </div>
+          <div class="col-span-2">
+            <label class="block text-xs font-bold text-slate-600 mb-1">氏名（家庭名）</label>
+            <input type="text" id="mm-name" placeholder="例：宮崎、山本(勝、旬)" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-semibold">
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1.5">デフォルト参加人数（新規イベント時の初期値）</label>
+          <div class="grid grid-cols-4 gap-1.5">
+            <div>
+              <span class="block text-[10px] text-slate-500 text-center mb-0.5">中学生以上</span>
+              <input type="number" id="mm-def-adult" min="0" value="1" class="w-full bg-slate-50 border border-slate-300 rounded-lg py-1.5 text-center text-sm font-bold">
+            </div>
+            <div>
+              <span class="block text-[10px] text-slate-500 text-center mb-0.5">小学生</span>
+              <input type="number" id="mm-def-elem" min="0" value="1" class="w-full bg-slate-50 border border-slate-300 rounded-lg py-1.5 text-center text-sm font-bold">
+            </div>
+            <div>
+              <span class="block text-[10px] text-slate-500 text-center mb-0.5">未就学</span>
+              <input type="number" id="mm-def-preschool" min="0" value="0" class="w-full bg-slate-50 border border-slate-300 rounded-lg py-1.5 text-center text-sm font-bold">
+            </div>
+            <div>
+              <span class="block text-[10px] text-slate-500 text-center mb-0.5">3歳以下</span>
+              <input type="number" id="mm-def-infant" min="0" value="0" class="w-full bg-slate-50 border border-slate-300 rounded-lg py-1.5 text-center text-sm font-bold">
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">デフォルト積立金額（円）</label>
+          <input type="number" id="mm-def-deduction" min="0" step="1000" value="0" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold">
+        </div>
+      </div>
+      <div class="flex gap-2 pt-2">
+        <button id="mm-delete-btn" onclick="deleteEditingMember()" class="hidden bg-rose-50 text-rose-600 border border-rose-200 font-bold text-xs px-3 py-3 rounded-xl">削除</button>
+        <button onclick="closeModal('member-modal')" class="flex-1 bg-slate-100 text-slate-700 font-bold text-xs py-3 rounded-xl">キャンセル</button>
+        <button onclick="saveMemberModal()" class="flex-1 bg-blue-600 text-white font-bold text-xs py-3 rounded-xl shadow-sm">保存する</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== モーダル4: テキスト一括追加 ==================== -->
+  <div id="bulk-member-modal" class="no-print fixed inset-0 z-50 hidden bg-slate-900/60 flex items-end sm:items-center justify-center">
+    <div class="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl animate-slide-up">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold text-slate-800">メンバーを一括追加</h3>
+        <button onclick="closeModal('bulk-member-modal')" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 font-bold">✕</button>
+      </div>
+      <div class="space-y-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">登録する学年・区分</label>
+          <select id="bm-grade" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-semibold">
+            <option value="6年">6年</option>
+            <option value="5年">5年</option>
+            <option value="4年">4年</option>
+            <option value="3年">3年</option>
+            <option value="2年">2年</option>
+            <option value="1年" selected>1年</option>
+            <option value="コーチ">コーチ</option>
+            <option value="その他">その他</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">氏名（改行区切りで入力）</label>
+          <textarea id="bm-names" rows="5" placeholder="山田&#10;佐藤&#10;鈴木" class="w-full bg-slate-50 border border-slate-300 rounded-xl p-3 text-sm"></textarea>
+        </div>
+      </div>
+      <div class="flex gap-2">
+        <button onclick="closeModal('bulk-member-modal')" class="flex-1 bg-slate-100 text-slate-700 font-bold text-xs py-3 rounded-xl">キャンセル</button>
+        <button onclick="saveBulkMembers()" class="flex-1 bg-blue-600 text-white font-bold text-xs py-3 rounded-xl shadow-sm">一括登録する</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== モーダル5: 新規イベント作成 ==================== -->
+  <div id="new-event-modal" class="no-print fixed inset-0 z-50 hidden bg-slate-900/60 flex items-end sm:items-center justify-center">
+    <div class="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl animate-slide-up">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold text-slate-800">新規イベントを作成</h3>
+        <button onclick="closeModal('new-event-modal')" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 font-bold">✕</button>
+      </div>
+      <div class="space-y-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">イベント名</label>
+          <input type="text" id="ne-name" placeholder="例：2026年度 秋季BBQ大会" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-semibold">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">開催日</label>
+          <input type="date" id="ne-date" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm">
+        </div>
+        <label class="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 cursor-pointer">
+          <span class="text-xs font-bold text-slate-700">積立金控除を使う</span>
+          <input type="checkbox" id="ne-deduction" checked class="w-5 h-5 rounded text-blue-600">
+        </label>
+      </div>
+      <div class="flex gap-2">
+        <button onclick="closeModal('new-event-modal')" class="flex-1 bg-slate-100 text-slate-700 font-bold text-xs py-3 rounded-xl">キャンセル</button>
+        <button onclick="createNewEvent()" class="flex-1 bg-blue-600 text-white font-bold text-xs py-3 rounded-xl shadow-sm">作成する</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== カスタム確認ダイアログ ==================== -->
+  <div id="confirm-modal" class="no-print fixed inset-0 z-[60] hidden bg-slate-900/60 flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-sm rounded-2xl p-5 space-y-4 shadow-2xl">
+      <h3 id="confirm-title" class="text-base font-bold text-slate-800">確認</h3>
+      <p id="confirm-message" class="text-xs text-slate-600 leading-relaxed whitespace-pre-line"></p>
+      <div class="flex gap-2 pt-1">
+        <button onclick="closeModal('confirm-modal')" class="flex-1 bg-slate-100 text-slate-700 font-bold text-xs py-2.5 rounded-xl">キャンセル</button>
+        <button id="confirm-ok-btn" class="flex-1 bg-rose-600 text-white font-bold text-xs py-2.5 rounded-xl shadow-sm">実行する</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== トースト通知 ==================== -->
+  <div id="toast" class="no-print fixed top-16 left-1/2 -translate-x-1/2 z-[70] hidden bg-slate-900 text-white text-xs font-bold px-4 py-2.5 rounded-full shadow-lg whitespace-nowrap">
+  </div>
+
+  <script>
+    // =========================================================================
+    // 定数・データ構造定義
+    // =========================================================================
+    const STORAGE_KEY = 'baseball_event_calc_v1';
+    const GRADES = ['6年', '5年', '4年', '3年', '2年', '1年', 'コーチ', 'その他', '卒団'];
+    const CATEGORIES = [
+      { key: 'adult', label: '中学生以上', short: '中上' },
+      { key: 'elem', label: '小学生', short: '小学' },
+      { key: 'preschool', label: '未就学', short: '未就' },
+      { key: 'infant', label: '3歳以下', short: '3歳↓' }
+    ];
+
+    // アプリ全体の状態
+    let state = {
+      members: [],
+      events: [],
+      currentEventId: null
+    };
+
+    // UI一時状態
+    let currentTab = 'settlement';
+    let selectedGradeFilter = 'すべて';
+    let editingMemberId = null;
+    let editingItemId = null;
+    let activeEntryMemberId = null;
+    let confirmCallback = null;
+    let toastTimer = null;
+
+    // =========================================================================
+    // 初期サンプルデータ生成
+    // =========================================================================
+    function createInitialSampleData() {
+      const members = [
+        { id: 'm1', grade: '5年', name: '宮崎', defaultAttendance: { adult: 2, elem: 1, preschool: 0, infant: 0 }, defaultDeduction: 8000 },
+        { id: 'm2', grade: '5年', name: '前阪', defaultAttendance: { adult: 2, elem: 1, preschool: 0, infant: 0 }, defaultDeduction: 8000 },
+        { id: 'm3', grade: '5年', name: '松原', defaultAttendance: { adult: 1, elem: 1, preschool: 0, infant: 0 }, defaultDeduction: 8000 },
+        { id: 'm4', grade: '4年', name: '菅', defaultAttendance: { adult: 1, elem: 1, preschool: 0, infant: 0 }, defaultDeduction: 8000 },
+        { id: 'm5', grade: '4年', name: '米田', defaultAttendance: { adult: 1, elem: 1, preschool: 0, infant: 0 }, defaultDeduction: 4000 },
+        { id: 'm6', grade: '4年', name: '山本(勝、旬)', defaultAttendance: { adult: 1, elem: 2, preschool: 0, infant: 0 }, defaultDeduction: 13000 },
+        { id: 'm7', grade: '3年', name: '竹中', defaultAttendance: { adult: 2, elem: 2, preschool: 1, infant: 0 }, defaultDeduction: 8000 },
+        { id: 'm8', grade: '3年', name: '森田', defaultAttendance: { adult: 2, elem: 1, preschool: 0, infant: 0 }, defaultDeduction: 8000 },
+        { id: 'm9', grade: '3年', name: '中田(伊、優)', defaultAttendance: { adult: 1, elem: 2, preschool: 0, infant: 0 }, defaultDeduction: 11000 },
+        { id: 'm10', grade: '2年', name: '田中', defaultAttendance: { adult: 2, elem: 2, preschool: 0, infant: 0 }, defaultDeduction: 0 },
+        { id: 'm11', grade: '2年', name: '濱西', defaultAttendance: { adult: 2, elem: 1, preschool: 0, infant: 1 }, defaultDeduction: 0 },
+        { id: 'm12', grade: '1年', name: '高山', defaultAttendance: { adult: 2, elem: 1, preschool: 0, infant: 1 }, defaultDeduction: 0 },
+        { id: 'm13', grade: '1年', name: '大成', defaultAttendance: { adult: 1, elem: 1, preschool: 0, infant: 0 }, defaultDeduction: 0 },
+        { id: 'm14', grade: 'コーチ', name: '生藤コーチ', defaultAttendance: { adult: 0, elem: 0, preschool: 0, infant: 0 }, defaultDeduction: 0 }
+      ];
+
+      const items = [
+        { id: 'i1', name: '①グラウンド', type: 'fixed', price: 250 },
+        { id: 'i2', name: '②弁当', type: 'unit', price: 250 },
+        { id: 'i3', name: '③体育館', type: 'unit', price: 300 },
+        { id: 'i4', name: '④宿泊', type: 'category', prices: { adult: 4000, elem: 4000, preschool: 4000, infant: 0 } },
+        { id: 'i5', name: '⑤夕食', type: 'category', prices: { adult: 2530, elem: 2310, preschool: 1100, infant: 0 } },
+        { id: 'i6', name: '⑥朝食', type: 'category', prices: { adult: 770, elem: 770, preschool: 770, infant: 0 } },
+        { id: 'i7', name: '⑦BBQ', type: 'category', prices: { adult: 2000, elem: 1500, preschool: 1000, infant: 0 } }
+      ];
+
+      const entries = {
+        m1: {
+          attendance: { adult: 2, elem: 1, preschool: 0, infant: 0 },
+          values: {
+            i1: 1, i2: 3, i3: 3,
+            i4: { adult: 1, elem: 1, preschool: 0, infant: 0 },
+            i5: { adult: 1, elem: 1, preschool: 0, infant: 0 },
+            i6: { adult: 1, elem: 1, preschool: 0, infant: 0 },
+            i7: { adult: 2, elem: 1, preschool: 0, infant: 0 }
+          },
+          deduction: 8000,
+          paid: true
+        },
+        m2: {
+          attendance: { adult: 2, elem: 1, preschool: 0, infant: 0 },
+          values: {
+            i1: 1, i2: 3, i3: 3,
+            i4: { adult: 1, elem: 1, preschool: 0, infant: 0 },
+            i5: { adult: 1, elem: 1, preschool: 0, infant: 0 },
+            i6: { adult: 1, elem: 1, preschool: 0, infant: 0 },
+            i7: { adult: 2, elem: 1, preschool: 0, infant: 0 }
+          },
+          deduction: 8000,
+          paid: true
+        },
+        m3: {
+          attendance: { adult: 1, elem: 1, preschool: 0, infant: 0 },
+          values: {
+            i1: 1, i2: 2, i3: 2,
+            i4: { adult: 1, elem: 1, preschool: 0, infant: 0 },
+            i5: { adult: 1, elem: 1, preschool: 0, infant: 0 },
+            i6: { adult: 1, elem: 1, preschool: 0, infant: 0 },
+            i7: { adult: 1, elem: 1, preschool: 0, infant: 0 }
+          },
+          deduction: 8000,
+          paid: false
+        },
+        m4: {
+          attendance: { adult: 1, elem: 1, preschool: 0, infant: 0 },
+          values: {
+            i1: 1, i2: 2, i3: 2,
+            i4: { adult: 1, elem: 1, preschool: 0, infant: 0 },
+            i5: { adult: 1, elem: 1, preschool: 0, infant: 0 },
+            i6: { adult: 1, elem: 1, preschool: 0, infant: 0 },
+            i7: { adult: 1, elem: 1, preschool: 0, infant: 0 }
+          },
+          deduction: 8000,
+          paid: true
+        },
+        m6: {
+          attendance: { adult: 1, elem: 2, preschool: 0, infant: 0 },
+          values: {
+            i1: 1, i2: 3, i3: 4,
+            i4: { adult: 1, elem: 2, preschool: 0, infant: 0 },
+            i5: { adult: 1, elem: 2, preschool: 0, infant: 0 },
+            i6: { adult: 1, elem: 2, preschool: 0, infant: 0 },
+            i7: { adult: 1, elem: 2, preschool: 0, infant: 0 }
+          },
+          deduction: 13000,
+          paid: false
+        },
+        m10: {
+          attendance: { adult: 2, elem: 2, preschool: 0, infant: 0 },
+          values: {
+            i1: 1, i2: 1, i3: 1,
+            i4: { adult: 0, elem: 0, preschool: 0, infant: 0 },
+            i5: { adult: 2, elem: 2, preschool: 0, infant: 0 },
+            i6: { adult: 0, elem: 0, preschool: 0, infant: 0 },
+            i7: { adult: 0, elem: 0, preschool: 0, infant: 0 }
+          },
+          deduction: 0,
+          paid: false
+        },
+        m11: {
+          attendance: { adult: 2, elem: 1, preschool: 0, infant: 1 },
+          values: {
+            i1: 1, i2: 3, i3: 4,
+            i4: { adult: 0, elem: 0, preschool: 0, infant: 0 },
+            i5: { adult: 0, elem: 0, preschool: 0, infant: 0 },
+            i6: { adult: 0, elem: 0, preschool: 0, infant: 0 },
+            i7: { adult: 0, elem: 0, preschool: 0, infant: 0 }
+          },
+          deduction: 0,
+          paid: true
+        }
+      };
+
+      const campEvent = {
+        id: 'ev_2026_camp',
+        name: '2026年度 野球部キャンプ',
+        date: '2026-09-04',
+        memo: '積立金控除対応版',
+        useDeduction: true,
+        items,
+        entries
+      };
+
+      return {
+        members,
+        events: [campEvent],
+        currentEventId: campEvent.id
+      };
+    }
+
+    // =========================================================================
+    // ストレージ管理
+    // =========================================================================
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && Array.isArray(parsed.events) && parsed.events.length > 0) {
+            state = parsed;
+            if (!state.events.find(e => e.id === state.currentEventId)) {
+              state.currentEventId = state.events[0].id;
+            }
+            return;
+          }
+        }
+      } catch (e) {
+        console.error('Failed to load state:', e);
+      }
+      state = createInitialSampleData();
+      saveState();
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (e) {
+        showToast('保存に失敗しました（容量不足の可能性があります）');
+      }
+    }
+
+    function getCurrentEvent() {
+      return state.events.find(e => e.id === state.currentEventId) || state.events[0];
+    }
+
+    // メンバーのイベント入力データを取得（未作成ならデフォルト値で初期化）
+    function getOrCreateEntry(ev, member) {
+      if (!ev.entries[member.id]) {
+        ev.entries[member.id] = {
+          attendance: { ...(member.defaultAttendance || { adult: 0, elem: 0, preschool: 0, infant: 0 }) },
+          values: {},
+          deduction: ev.useDeduction ? (member.defaultDeduction || 0) : 0,
+          paid: false
+        };
+      }
+      return ev.entries[member.id];
+    }
+
+    // =========================================================================
+    // 計算ロジック（アプリ全体で共通）
+    // =========================================================================
+    function calcItemAmount(item, val) {
+      if (!val) return 0;
+      if (item.type === 'fixed') {
+        return val ? (Number(item.price) || 0) : 0;
+      }
+      if (item.type === 'unit') {
+        return (Number(val) || 0) * (Number(item.price) || 0);
+      }
+      if (item.type === 'category') {
+        let sum = 0;
+        CATEGORIES.forEach(c => {
+          const cnt = Number(val[c.key]) || 0;
+          const unitPrice = Number(item.prices?.[c.key]) || 0;
+          sum += cnt * unitPrice;
+        });
+        return sum;
+      }
+      return 0;
+    }
+
+    function calcMemberTotals(ev, entry) {
+      if (!entry) return { gross: 0, deduction: 0, final: 0 };
+      let gross = 0;
+      ev.items.forEach(item => {
+        gross += calcItemAmount(item, entry.values?.[item.id]);
+      });
+      const deduction = ev.useDeduction ? (Number(entry.deduction) || 0) : 0;
+      const final = gross - deduction;
+      return { gross, deduction, final };
+    }
+
+    function formatYen(num) {
+      const n = Number(num) || 0;
+      return (n < 0 ? '-¥' : '¥') + Math.abs(n).toLocaleString('ja-JP');
+    }
+
+    function generateId(prefix) {
+      return prefix + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    // =========================================================================
+    // タブ切替・全体描画
+    // =========================================================================
+    function switchTab(tabName) {
+      currentTab = tabName;
+      ['settlement', 'settings', 'members', 'export'].forEach(t => {
+        document.getElementById('tab-' + t).classList.toggle('hidden', t !== tabName);
+        const navBtn = document.getElementById('nav-' + t);
+        if (t === tabName) {
+          navBtn.classList.remove('text-slate-400', 'font-medium');
+          navBtn.classList.add('text-blue-600', 'font-bold');
+        } else {
+          navBtn.classList.remove('text-blue-600', 'font-bold');
+          navBtn.classList.add('text-slate-400', 'font-medium');
+        }
+      });
+      renderAll();
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    }
+
+    function renderAll() {
+      const ev = getCurrentEvent();
+      document.getElementById('header-event-badge').textContent = ev ? ev.name : '';
+      if (currentTab === 'settlement') renderSettlementTab();
+      if (currentTab === 'settings') renderSettingsTab();
+      if (currentTab === 'members') renderMembersTab();
+      if (currentTab === 'export') renderExportTab();
+    }
+
+    // =========================================================================
+    // タブ1: 精算・入力 描画
+    // =========================================================================
+    function renderSettlementTab() {
+      const ev = getCurrentEvent();
+      if (!ev) return;
+
+      // イベント選択ドロップダウン
+      const selector = document.getElementById('event-selector');
+      selector.innerHTML = state.events.map(e =>
+        `<option value="${e.id}" ${e.id === ev.id ? 'selected' : ''}>${escapeHtml(e.name)}</option>`
+      ).join('');
+
+      // 対象メンバー（卒団は非表示）
+      const activeMembers = state.members.filter(m => m.grade !== '卒団');
+
+      // 全体集計
+      let sumGross = 0, sumDeduction = 0, sumFinal = 0;
+      let sumPaid = 0, countPaid = 0, countBillable = 0;
+
+      activeMembers.forEach(m => {
+        const entry = ev.entries[m.id];
+        const t = calcMemberTotals(ev, entry);
+        sumGross += t.gross;
+        sumDeduction += t.deduction;
+        sumFinal += t.final;
+        if (t.gross > 0 || t.final !== 0) {
+          countBillable++;
+          if (entry && entry.paid) {
+            sumPaid += t.final;
+            countPaid++;
+          }
+        }
+      });
+
+      const sumUnpaid = sumFinal - sumPaid;
+      const progressPct = countBillable > 0 ? Math.round((countPaid / countBillable) * 100) : 0;
+
+      document.getElementById('sum-final').textContent = formatYen(sumFinal);
+      document.getElementById('sum-gross').textContent = formatYen(sumGross);
+      document.getElementById('sum-deduction').textContent = '-' + formatYen(sumDeduction);
+      document.getElementById('sum-deduction-row').classList.toggle('hidden', !ev.useDeduction);
+      document.getElementById('sum-paid').textContent = formatYen(sumPaid);
+      document.getElementById('sum-unpaid').textContent = formatYen(sumUnpaid);
+      document.getElementById('count-paid').textContent = countPaid;
+      document.getElementById('count-total').textContent = countBillable;
+      document.getElementById('paid-progress-bar').style.width = progressPct + '%';
+
+      // 学年フィルタチップ
+      const presentGrades = GRADES.filter(g => g !== '卒団' && activeMembers.some(m => m.grade === g));
+      const chips = ['すべて', ...presentGrades];
+      if (!chips.includes(selectedGradeFilter)) selectedGradeFilter = 'すべて';
+
+      document.getElementById('grade-filter-chips').innerHTML = chips.map(g => {
+        const active = g === selectedGradeFilter;
+        return `<button onclick="setGradeFilter('${g}')" class="shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold transition ${
+          active ? 'bg-slate-800 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+        }">${g}</button>`;
+      }).join('');
+
+      // フィルタリング
+      const unpaidOnly = document.getElementById('filter-unpaid-only').checked;
+      const filtered = activeMembers.filter(m => {
+        if (selectedGradeFilter !== 'すべて' && m.grade !== selectedGradeFilter) return false;
+        if (unpaidOnly) {
+          const entry = ev.entries[m.id];
+          const t = calcMemberTotals(ev, entry);
+          if (entry && entry.paid) return false;
+          if (t.gross === 0 && t.final === 0) return false;
+        }
+        return true;
+      });
+
+      document.getElementById('filtered-count-label').textContent = `表示中: ${filtered.length}家庭`;
+
+      // カード描画
+      const container = document.getElementById('member-cards-container');
+      if (filtered.length === 0) {
+        container.innerHTML = `<div class="bg-white rounded-2xl p-8 text-center text-xs text-slate-400 border border-dashed border-slate-300">該当する家庭がありません</div>`;
+        return;
+      }
+
+      container.innerHTML = filtered.map(m => {
+        const entry = ev.entries[m.id];
+        const t = calcMemberTotals(ev, entry);
+        const isPaid = !!(entry && entry.paid);
+        const att = entry?.attendance || m.defaultAttendance || {};
+        const attTotal = (att.adult || 0) + (att.elem || 0) + (att.preschool || 0) + (att.infant || 0);
+        const attParts = CATEGORIES.filter(c => (att[c.key] || 0) > 0).map(c => `${c.short}${att[c.key]}`);
+        const attText = attTotal > 0 ? attParts.join('・') : '未入力';
+
+        return `
+          <div class="bg-white rounded-2xl p-3.5 shadow-sm border ${isPaid ? 'border-emerald-200 bg-emerald-50/20' : 'border-slate-200'} flex items-center justify-between gap-2 active:bg-slate-50 transition">
+            <div onclick="openEntryModal('${m.id}')" class="flex-1 min-w-0 cursor-pointer py-0.5">
+              <div class="flex items-center gap-2">
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded-md ${getGradeBadgeClass(m.grade)}">${escapeHtml(m.grade)}</span>
+                <span class="text-sm font-bold text-slate-800 truncate">${escapeHtml(m.name)}</span>
+              </div>
+              <div class="flex items-center gap-2 mt-1.5 text-[11px] text-slate-500">
+                <span class="truncate">${attText}</span>
+                ${ev.useDeduction && t.deduction > 0 ? `<span class="text-amber-600 font-semibold shrink-0">控除-${formatYen(t.deduction)}</span>` : ''}
+              </div>
+            </div>
+            <div class="flex items-center gap-2.5 shrink-0">
+              <div onclick="openEntryModal('${m.id}')" class="text-right cursor-pointer">
+                <p class="text-base font-bold ${t.final > 0 ? 'text-slate-900' : 'text-slate-400'}">${formatYen(t.final)}</p>
+                <p class="text-[10px] text-slate-400">タップで編集</p>
+              </div>
+              <button onclick="togglePaidStatus('${m.id}')" class="w-16 py-2.5 rounded-xl text-xs font-bold border transition active:scale-95 ${
+                isPaid
+                  ? 'bg-emerald-500 text-white border-emerald-600 shadow-sm'
+                  : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100'
+              }">
+                ${isPaid ? '✓ 済' : '未集金'}
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function getGradeBadgeClass(grade) {
+      const map = {
+        '6年': 'bg-indigo-100 text-indigo-800',
+        '5年': 'bg-blue-100 text-blue-800',
+        '4年': 'bg-sky-100 text-sky-800',
+        '3年': 'bg-teal-100 text-teal-800',
+        '2年': 'bg-amber-100 text-amber-800',
+        '1年': 'bg-orange-100 text-orange-800',
+        'コーチ': 'bg-slate-800 text-white',
+        '卒団': 'bg-slate-200 text-slate-500'
+      };
+      return map[grade] || 'bg-slate-100 text-slate-700';
+    }
+
+    function setGradeFilter(grade) {
+      selectedGradeFilter = grade;
+      renderSettlementTab();
+    }
+
+    function togglePaidStatus(memberId) {
+      const ev = getCurrentEvent();
+      const member = state.members.find(m => m.id === memberId);
+      if (!ev || !member) return;
+      const entry = getOrCreateEntry(ev, member);
+      entry.paid = !entry.paid;
+      saveState();
+      renderSettlementTab();
+      showToast(entry.paid ? `${member.name}さんを集金済にしました` : `${member.name}さんを未集金に戻しました`);
+    }
+
+    function handleEventChange(eventId) {
+      state.currentEventId = eventId;
+      saveState();
+      renderAll();
+    }
+
+    // =========================================================================
+    // 家庭別入力モーダル
+    // =========================================================================
+    function openEntryModal(memberId) {
+      const ev = getCurrentEvent();
+      const member = state.members.find(m => m.id === memberId);
+      if (!ev || !member) return;
+
+      activeEntryMemberId = memberId;
+      getOrCreateEntry(ev, member);
+
+      document.getElementById('em-grade-badge').textContent = member.grade;
+      document.getElementById('em-member-name').textContent = member.name;
+      document.getElementById('em-deduction-section').classList.toggle('hidden', !ev.useDeduction);
+
+      renderEntryModalBody();
+      document.getElementById('entry-modal').classList.remove('hidden');
+      document.body.style.overflow = 'hidden';
+    }
+
+    function closeEntryModal() {
+      document.getElementById('entry-modal').classList.add('hidden');
+      document.body.style.overflow = '';
+      activeEntryMemberId = null;
+      saveState();
+      renderSettlementTab();
+    }
+
+    function renderEntryModalBody() {
+      const ev = getCurrentEvent();
+      const entry = ev.entries[activeEntryMemberId];
+      if (!entry) return;
+
+      // 1. 参加人数ステッパー
+      document.getElementById('em-attendance-steppers').innerHTML = CATEGORIES.map(c => {
+        const val = Number(entry.attendance?.[c.key]) || 0;
+        return `
+          <div class="bg-slate-50 rounded-xl p-2 border border-slate-200 flex items-center justify-between">
+            <span class="text-xs font-bold text-slate-700">${c.label}</span>
+            <div class="flex items-center gap-1.5">
+              <button onclick="stepAttendance('${c.key}', -1)" class="w-7 h-7 rounded-lg bg-white border border-slate-300 text-slate-700 font-bold active:scale-90">−</button>
+              <span class="w-5 text-center text-sm font-bold">${val}</span>
+              <button onclick="stepAttendance('${c.key}', 1)" class="w-7 h-7 rounded-lg bg-blue-600 text-white font-bold active:scale-90">＋</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      // 2. イベント項目ごとの入力UI
+      document.getElementById('em-items-container').innerHTML = ev.items.map(item => {
+        const val = entry.values?.[item.id];
+        const amt = calcItemAmount(item, val);
+
+        if (item.type === 'fixed') {
+          const checked = !!val;
+          return `
+            <label class="bg-white rounded-2xl p-3.5 border ${checked ? 'border-blue-300 bg-blue-50/30' : 'border-slate-200'} flex items-center justify-between cursor-pointer">
+              <div>
+                <p class="text-sm font-bold text-slate-800">${escapeHtml(item.name)}</p>
+                <p class="text-[11px] text-slate-500">世帯定額 ${formatYen(item.price)}</p>
+              </div>
+              <div class="flex items-center gap-3">
+                <span class="text-sm font-bold text-slate-800">${formatYen(amt)}</span>
+                <input type="checkbox" ${checked ? 'checked' : ''} onchange="setFixedItem('${item.id}', this.checked)" class="w-6 h-6 rounded-lg text-blue-600 focus:ring-blue-500">
+              </div>
+            </label>
+          `;
+        }
+
+        if (item.type === 'unit') {
+          const cnt = Number(val) || 0;
+          return `
+            <div class="bg-white rounded-2xl p-3.5 border border-slate-200 flex items-center justify-between">
+              <div>
+                <p class="text-sm font-bold text-slate-800">${escapeHtml(item.name)}</p>
+                <p class="text-[11px] text-slate-500">単価 ${formatYen(item.price)} × ${cnt}</p>
+              </div>
+              <div class="flex items-center gap-2.5">
+                <span class="text-sm font-bold text-slate-800 min-w-[54px] text-right">${formatYen(amt)}</span>
+                <div class="flex items-center gap-1.5">
+                  <button onclick="stepUnitItem('${item.id}', -1)" class="w-8 h-8 rounded-xl bg-slate-100 border border-slate-300 font-bold active:scale-90">−</button>
+                  <span class="w-6 text-center text-sm font-bold">${cnt}</span>
+                  <button onclick="stepUnitItem('${item.id}', 1)" class="w-8 h-8 rounded-xl bg-blue-600 text-white font-bold active:scale-90">＋</button>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+
+        // category type
+        const catObj = val || {};
+        return `
+          <div class="bg-white rounded-2xl p-3.5 border border-slate-200 space-y-2.5">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+              <p class="text-sm font-bold text-slate-800">${escapeHtml(item.name)}</p>
+              <span class="text-sm font-bold text-blue-700">${formatYen(amt)}</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              ${CATEGORIES.map(c => {
+                const cPrice = Number(item.prices?.[c.key]) || 0;
+                const cCnt = Number(catObj[c.key]) || 0;
+                return `
+                  <div class="bg-slate-50 rounded-xl p-2 border border-slate-200/80 flex items-center justify-between">
+                    <div>
+                      <p class="text-[11px] font-bold text-slate-700">${c.label}</p>
+                      <p class="text-[10px] text-slate-400">${formatYen(cPrice)}</p>
+                    </div>
+                    <div class="flex items-center gap-1">
+                      <button onclick="stepCategoryItem('${item.id}', '${c.key}', -1)" class="w-7 h-7 rounded-lg bg-white border border-slate-300 text-xs font-bold active:scale-90">−</button>
+                      <span class="w-4 text-center text-xs font-bold">${cCnt}</span>
+                      <button onclick="stepCategoryItem('${item.id}', '${c.key}', 1)" class="w-7 h-7 rounded-lg bg-blue-600 text-white text-xs font-bold active:scale-90">＋</button>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      // 3. 積立金控除
+      document.getElementById('em-deduction-input').value = entry.deduction || 0;
+
+      // 4. フッター集計更新
+      updateEntryModalFooter();
+    }
+
+    function updateEntryModalFooter() {
+      const ev = getCurrentEvent();
+      const entry = ev.entries[activeEntryMemberId];
+      const t = calcMemberTotals(ev, entry);
+      document.getElementById('em-subtotal').textContent = formatYen(t.gross);
+      const dedEl = document.getElementById('em-deduction-display');
+      dedEl.textContent = `- ${formatYen(t.deduction)}`;
+      dedEl.classList.toggle('hidden', !ev.useDeduction);
+      document.getElementById('em-final-total').textContent = formatYen(t.final);
+    }
+
+    function stepAttendance(catKey, delta) {
+      const ev = getCurrentEvent();
+      const entry = ev.entries[activeEntryMemberId];
+      if (!entry.attendance) entry.attendance = { adult: 0, elem: 0, preschool: 0, infant: 0 };
+      entry.attendance[catKey] = Math.max(0, (Number(entry.attendance[catKey]) || 0) + delta);
+      saveState();
+      renderEntryModalBody();
+    }
+
+    function applyAttendanceToAllItems() {
+      const ev = getCurrentEvent();
+      const entry = ev.entries[activeEntryMemberId];
+      const att = entry.attendance || { adult: 0, elem: 0, preschool: 0, infant: 0 };
+      const totalPeople = (att.adult || 0) + (att.elem || 0) + (att.preschool || 0) + (att.infant || 0);
+
+      if (!entry.values) entry.values = {};
+      ev.items.forEach(item => {
+        if (item.type === 'fixed') {
+          entry.values[item.id] = totalPeople > 0 ? 1 : 0;
+        } else if (item.type === 'unit') {
+          entry.values[item.id] = totalPeople;
+        } else if (item.type === 'category') {
+          const obj = {};
+          CATEGORIES.forEach(c => {
+            const unitPrice = Number(item.prices?.[c.key]) || 0;
+            obj[c.key] = unitPrice > 0 ? (Number(att[c.key]) || 0) : 0;
+          });
+          entry.values[item.id] = obj;
+        }
+      });
+
+      saveState();
+      renderEntryModalBody();
+      showToast('参加人数を全項目に反映しました');
+    }
+
+    function setFixedItem(itemId, checked) {
+      const ev = getCurrentEvent();
+      const entry = ev.entries[activeEntryMemberId];
+      if (!entry.values) entry.values = {};
+      entry.values[itemId] = checked ? 1 : 0;
+      saveState();
+      renderEntryModalBody();
+    }
+
+    function stepUnitItem(itemId, delta) {
+      const ev = getCurrentEvent();
+      const entry = ev.entries[activeEntryMemberId];
+      if (!entry.values) entry.values = {};
+      entry.values[itemId] = Math.max(0, (Number(entry.values[itemId]) || 0) + delta);
+      saveState();
+      renderEntryModalBody();
+    }
+
+    function stepCategoryItem(itemId, catKey, delta) {
+      const ev = getCurrentEvent();
+      const entry = ev.entries[activeEntryMemberId];
+      if (!entry.values) entry.values = {};
+      if (!entry.values[itemId] || typeof entry.values[itemId] !== 'object') {
+        entry.values[itemId] = { adult: 0, elem: 0, preschool: 0, infant: 0 };
+      }
+      entry.values[itemId][catKey] = Math.max(0, (Number(entry.values[itemId][catKey]) || 0) + delta);
+      saveState();
+      renderEntryModalBody();
+    }
+
+    function setEntryDeduction(amount) {
+      const ev = getCurrentEvent();
+      ev.entries[activeEntryMemberId].deduction = amount;
+      document.getElementById('em-deduction-input').value = amount;
+      saveState();
+      updateEntryModalFooter();
+    }
+
+    function onEntryDeductionChange(val) {
+      const ev = getCurrentEvent();
+      ev.entries[activeEntryMemberId].deduction = Math.max(0, Number(val) || 0);
+      saveState();
+      updateEntryModalFooter();
+    }
+
+    // LINE用請求文コピー（iFrame制限対応のため execCommand を使用）
+    function copyLineMessage() {
+      const ev = getCurrentEvent();
+      const member = state.members.find(m => m.id === activeEntryMemberId);
+      const entry = ev.entries[activeEntryMemberId];
+      if (!ev || !member || !entry) return;
+
+      const t = calcMemberTotals(ev, entry);
+      const lines = [
+        `【${ev.name} ご請求案内】`,
+        `${member.name} 様`,
+        '',
+        '▼ 内訳'
+      ];
+
+      ev.items.forEach(item => {
+        const val = entry.values?.[item.id];
+        const amt = calcItemAmount(item, val);
+        if (amt > 0) {
+          if (item.type === 'fixed') {
+            lines.push(`・${item.name}: ${formatYen(amt)}`);
+          } else if (item.type === 'unit') {
+            lines.push(`・${item.name}: ${val}点 ${formatYen(amt)}`);
+          } else {
+            const parts = CATEGORIES
+              .filter(c => (val?.[c.key] || 0) > 0)
+              .map(c => `${c.short}${val[c.key]}`);
+            lines.push(`・${item.name} (${parts.join('/')}): ${formatYen(amt)}`);
+          }
+        }
+      });
+
+      lines.push('');
+      lines.push(`合計費用: ${formatYen(t.gross)}`);
+      if (ev.useDeduction && t.deduction > 0) {
+        lines.push(`積立金控除: -${formatYen(t.deduction)}`);
+      }
+      lines.push(`最終ご請求額: ${formatYen(t.final)}`);
+      lines.push('');
+      lines.push('よろしくお願いいたします。');
+
+      const text = lines.join('\n');
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        document.execCommand('copy');
+        showToast('LINE用の請求文をコピーしました！');
+      } catch (e) {
+        showToast('コピーに失敗しました');
+      }
+      document.body.removeChild(textarea);
+    }
+
+    // =========================================================================
+    // イベント新規作成・複製・削除
+    // =========================================================================
+    function openNewEventModal() {
+      document.getElementById('ne-name').value = '';
+      document.getElementById('ne-date').value = new Date().toISOString().slice(0, 10);
+      document.getElementById('ne-deduction').checked = true;
+      document.getElementById('new-event-modal').classList.remove('hidden');
+    }
+
+    function createNewEvent() {
+      const name = document.getElementById('ne-name').value.trim();
+      if (!name) {
+        showToast('イベント名を入力してください');
+        return;
+      }
+      const newEv = {
+        id: generateId('ev'),
+        name,
+        date: document.getElementById('ne-date').value,
+        memo: '',
+        useDeduction: document.getElementById('ne-deduction').checked,
+        items: [
+          { id: generateId('i'), name: '①参加費', type: 'unit', price: 500 }
+        ],
+        entries: {}
+      };
+      state.events.unshift(newEv);
+      state.currentEventId = newEv.id;
+      saveState();
+      closeModal('new-event-modal');
+      renderAll();
+      showToast('新規イベントを作成しました');
+    }
+
+    function duplicateCurrentEvent() {
+      const ev = getCurrentEvent();
+      if (!ev) return;
+      const copy = JSON.parse(JSON.stringify(ev));
+      copy.id = generateId('ev');
+      copy.name = ev.name + ' (コピー)';
+      // 集金済フラグだけリセット
+      Object.values(copy.entries || {}).forEach(ent => { ent.paid = false; });
+      state.events.unshift(copy);
+      state.currentEventId = copy.id;
+      saveState();
+      renderAll();
+      showToast('イベントを複製しました');
+    }
+
+    function confirmDeleteCurrentEvent() {
+      if (state.events.length <= 1) {
+        showToast('最後の1件は削除できません');
+        return;
+      }
+      const ev = getCurrentEvent();
+      showConfirm('イベントを削除', `「${ev.name}」を削除しますか？\n入力データもすべて消去されます。`, () => {
+        state.events = state.events.filter(e => e.id !== ev.id);
+        state.currentEventId = state.events[0].id;
+        saveState();
+        renderAll();
+        showToast('イベントを削除しました');
+      });
+    }
+
+    // =========================================================================
+    // タブ2: 項目・単価設定
+    // =========================================================================
+    function renderSettingsTab() {
+      const ev = getCurrentEvent();
+      if (!ev) return;
+
+      document.getElementById('setting-event-name').value = ev.name || '';
+      document.getElementById('setting-event-date').value = ev.date || '';
+      document.getElementById('setting-event-memo').value = ev.memo || '';
+      document.getElementById('setting-use-deduction').checked = !!ev.useDeduction;
+
+      const listEl = document.getElementById('settings-items-list');
+      if (ev.items.length === 0) {
+        listEl.innerHTML = `<p class="text-xs text-slate-400 text-center py-4">項目がありません。「＋項目追加」から登録してください。</p>`;
+        return;
+      }
+
+      listEl.innerHTML = ev.items.map((item, idx) => {
+        let typeBadge = '';
+        let priceDesc = '';
+        if (item.type === 'fixed') {
+          typeBadge = '<span class="bg-purple-100 text-purple-800 text-[10px] font-bold px-2 py-0.5 rounded-md">世帯定額</span>';
+          priceDesc = formatYen(item.price);
+        } else if (item.type === 'unit') {
+          typeBadge = '<span class="bg-blue-100 text-blue-800 text-[10px] font-bold px-2 py-0.5 rounded-md">一律単価</span>';
+          priceDesc = `${formatYen(item.price)} / 個`;
+        } else {
+          typeBadge = '<span class="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5 rounded-md">区分別</span>';
+          priceDesc = CATEGORIES.map(c => `${c.short}:${formatYen(item.prices?.[c.key] || 0)}`).join(' / ');
+        }
+
+        return `
+          <div class="bg-slate-50 rounded-xl p-3 border border-slate-200 flex items-center justify-between gap-2">
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5">
+                ${typeBadge}
+                <p class="text-sm font-bold text-slate-800 truncate">${escapeHtml(item.name)}</p>
+              </div>
+              <p class="text-[11px] text-slate-500 mt-1 truncate">${priceDesc}</p>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <button onclick="moveItem(${idx}, -1)" ${idx === 0 ? 'disabled' : ''} class="w-7 h-7 rounded-lg bg-white border border-slate-200 text-xs font-bold disabled:opacity-30">↑</button>
+              <button onclick="moveItem(${idx}, 1)" ${idx === ev.items.length - 1 ? 'disabled' : ''} class="w-7 h-7 rounded-lg bg-white border border-slate-200 text-xs font-bold disabled:opacity-30">↓</button>
+              <button onclick="openItemModal('${item.id}')" class="px-2.5 h-7 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-700">編集</button>
+              <button onclick="confirmDeleteItem('${item.id}')" class="w-7 h-7 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 text-xs font-bold">✕</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function updateEventMeta() {
+      const ev = getCurrentEvent();
+      if (!ev) return;
+      ev.name = document.getElementById('setting-event-name').value.trim() || '無題のイベント';
+      ev.date = document.getElementById('setting-event-date').value;
+      ev.memo = document.getElementById('setting-event-memo').value.trim();
+      ev.useDeduction = document.getElementById('setting-use-deduction').checked;
+      saveState();
+      document.getElementById('header-event-badge').textContent = ev.name;
+    }
+
+    function moveItem(index, delta) {
+      const ev = getCurrentEvent();
+      const target = index + delta;
+      if (target < 0 || target >= ev.items.length) return;
+      const tmp = ev.items[index];
+      ev.items[index] = ev.items[target];
+      ev.items[target] = tmp;
+      saveState();
+      renderSettingsTab();
+    }
+
+    function openItemModal(itemId) {
+      const ev = getCurrentEvent();
+      editingItemId = itemId;
+      const item = itemId ? ev.items.find(i => i.id === itemId) : null;
+
+      document.getElementById('item-modal-title').textContent = item ? '項目の編集' : '項目の追加';
+      document.getElementById('im-name').value = item ? item.name : '';
+      document.getElementById('im-type').value = item ? item.type : 'unit';
+      document.getElementById('im-price').value = item ? (item.price || 0) : 500;
+      document.getElementById('im-price-adult').value = item?.prices?.adult ?? 2000;
+      document.getElementById('im-price-elem').value = item?.prices?.elem ?? 1500;
+      document.getElementById('im-price-preschool').value = item?.prices?.preschool ?? 1000;
+      document.getElementById('im-price-infant').value = item?.prices?.infant ?? 0;
+
+      toggleItemPriceInputs();
+      document.getElementById('item-modal').classList.remove('hidden');
+    }
+
+    function toggleItemPriceInputs() {
+      const type = document.getElementById('im-type').value;
+      document.getElementById('im-single-price-wrap').classList.toggle('hidden', type === 'category');
+      document.getElementById('im-category-prices-wrap').classList.toggle('hidden', type !== 'category');
+    }
+
+    function saveItemModal() {
+      const ev = getCurrentEvent();
+      const name = document.getElementById('im-name').value.trim();
+      if (!name) {
+        showToast('項目名を入力してください');
+        return;
+      }
+      const type = document.getElementById('im-type').value;
+      const newObj = {
+        id: editingItemId || generateId('i'),
+        name,
+        type
+      };
+      if (type === 'category') {
+        newObj.prices = {
+          adult: Number(document.getElementById('im-price-adult').value) || 0,
+          elem: Number(document.getElementById('im-price-elem').value) || 0,
+          preschool: Number(document.getElementById('im-price-preschool').value) || 0,
+          infant: Number(document.getElementById('im-price-infant').value) || 0
+        };
+      } else {
+        newObj.price = Number(document.getElementById('im-price').value) || 0;
+      }
+
+      if (editingItemId) {
+        const idx = ev.items.findIndex(i => i.id === editingItemId);
+        if (idx >= 0) ev.items[idx] = newObj;
+      } else {
+        ev.items.push(newObj);
+      }
+
+      saveState();
+      closeModal('item-modal');
+      renderSettingsTab();
+      showToast('項目を保存しました');
+    }
+
+    function confirmDeleteItem(itemId) {
+      const ev = getCurrentEvent();
+      const item = ev.items.find(i => i.id === itemId);
+      if (!item) return;
+      showConfirm('項目を削除', `「${item.name}」を削除しますか？`, () => {
+        ev.items = ev.items.filter(i => i.id !== itemId);
+        saveState();
+        renderSettingsTab();
+        showToast('項目を削除しました');
+      });
+    }
+
+    // =========================================================================
+    // タブ3: 人名マスタ
+    // =========================================================================
+    function renderMembersTab() {
+      const showGraduated = document.getElementById('show-graduated-toggle').checked;
+      const container = document.getElementById('master-members-list');
+
+      const groupsHtml = GRADES.map(grade => {
+        if (grade === '卒団' && !showGraduated) return '';
+        const list = state.members.filter(m => m.grade === grade);
+        if (list.length === 0) return '';
+
+        return `
+          <div class="bg-white rounded-2xl p-3.5 shadow-sm border border-slate-200 space-y-2">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-1.5">
+              <span class="text-xs font-bold px-2.5 py-0.5 rounded-md ${getGradeBadgeClass(grade)}">${grade}</span>
+              <span class="text-[11px] text-slate-400 font-semibold">${list.length}名</span>
+            </div>
+            <div class="divide-y divide-slate-100">
+              ${list.map(m => {
+                const a = m.defaultAttendance || {};
+                const attStr = CATEGORIES.filter(c => (a[c.key] || 0) > 0).map(c => `${c.short}${a[c.key]}`).join('・') || '未設定';
+                return `
+                  <div onclick="openMemberModal('${m.id}')" class="py-2.5 flex items-center justify-between cursor-pointer active:bg-slate-50">
+                    <div>
+                      <p class="text-sm font-bold text-slate-800">${escapeHtml(m.name)}</p>
+                      <p class="text-[11px] text-slate-400">初期人数: ${attStr} ${m.defaultDeduction ? `/ 積立 ${formatYen(m.defaultDeduction)}` : ''}</p>
+                    </div>
+                    <span class="text-xs text-blue-600 font-bold">編集 ›</span>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      container.innerHTML = groupsHtml || `<p class="text-center text-xs text-slate-400 py-8">登録メンバーがいません</p>`;
+    }
+
+    function openMemberModal(memberId) {
+      editingMemberId = memberId;
+      const m = memberId ? state.members.find(x => x.id === memberId) : null;
+
+      document.getElementById('member-modal-title').textContent = m ? 'メンバー編集' : 'メンバー追加';
+      document.getElementById('mm-grade').value = m ? m.grade : '5年';
+      document.getElementById('mm-name').value = m ? m.name : '';
+      document.getElementById('mm-def-adult').value = m?.defaultAttendance?.adult ?? 1;
+      document.getElementById('mm-def-elem').value = m?.defaultAttendance?.elem ?? 1;
+      document.getElementById('mm-def-preschool').value = m?.defaultAttendance?.preschool ?? 0;
+      document.getElementById('mm-def-infant').value = m?.defaultAttendance?.infant ?? 0;
+      document.getElementById('mm-def-deduction').value = m?.defaultDeduction ?? 0;
+      document.getElementById('mm-delete-btn').classList.toggle('hidden', !m);
+
+      document.getElementById('member-modal').classList.remove('hidden');
+    }
+
+    function saveMemberModal() {
+      const name = document.getElementById('mm-name').value.trim();
+      if (!name) {
+        showToast('氏名を入力してください');
+        return;
+      }
+      const obj = {
+        id: editingMemberId || generateId('m'),
+        grade: document.getElementById('mm-grade').value,
+        name,
+        defaultAttendance: {
+          adult: Number(document.getElementById('mm-def-adult').value) || 0,
+          elem: Number(document.getElementById('mm-def-elem').value) || 0,
+          preschool: Number(document.getElementById('mm-def-preschool').value) || 0,
+          infant: Number(document.getElementById('mm-def-infant').value) || 0
+        },
+        defaultDeduction: Number(document.getElementById('mm-def-deduction').value) || 0
+      };
+
+      if (editingMemberId) {
+        const idx = state.members.findIndex(m => m.id === editingMemberId);
+        if (idx >= 0) state.members[idx] = obj;
+      } else {
+        state.members.push(obj);
+      }
+
+      saveState();
+      closeModal('member-modal');
+      renderMembersTab();
+      showToast('メンバーを保存しました');
+    }
+
+    function deleteEditingMember() {
+      if (!editingMemberId) return;
+      const m = state.members.find(x => x.id === editingMemberId);
+      closeModal('member-modal');
+      showConfirm('メンバー削除', `「${m.name}」さんをマスタから削除しますか？`, () => {
+        state.members = state.members.filter(x => x.id !== editingMemberId);
+        saveState();
+        renderMembersTab();
+        showToast('メンバーを削除しました');
+      });
+    }
+
+    function openBulkAddModal() {
+      document.getElementById('bm-names').value = '';
+      document.getElementById('bulk-member-modal').classList.remove('hidden');
+    }
+
+    function saveBulkMembers() {
+      const grade = document.getElementById('bm-grade').value;
+      const names = document.getElementById('bm-names').value
+        .split(/\r?\n/)
+        .map(s => s.trim())
+        .filter(Boolean);
+
+      if (names.length === 0) {
+        showToast('氏名を1名以上入力してください');
+        return;
+      }
+
+      names.forEach(name => {
+        state.members.push({
+          id: generateId('m'),
+          grade,
+          name,
+          defaultAttendance: { adult: 1, elem: 1, preschool: 0, infant: 0 },
+          defaultDeduction: 0
+        });
+      });
+
+      saveState();
+      closeModal('bulk-member-modal');
+      renderMembersTab();
+      showToast(`${names.length}名を一括登録しました`);
+    }
+
+    function confirmAdvanceGrades() {
+      showConfirm(
+        '一括進級（年度更新）',
+        '全メンバーの学年を1つ繰り上げます。\n（1年→2年 … 5年→6年、6年→卒団）\nよろしいですか？',
+        () => {
+          const map = { '1年': '2年', '2年': '3年', '3年': '4年', '4年': '5年', '5年': '6年', '6年': '卒団' };
+          state.members.forEach(m => {
+            if (map[m.grade]) m.grade = map[m.grade];
+          });
+          saveState();
+          renderMembersTab();
+          showToast('学年を一括進級しました');
+        }
+      );
+    }
+
+    // =========================================================================
+    // タブ4: 一覧表・印刷 / バックアップ
+    // =========================================================================
+    function buildFullTableHtml() {
+      const ev = getCurrentEvent();
+      if (!ev) return '';
+
+      const activeMembers = state.members.filter(m => m.grade !== '卒団');
+
+      // 1. 料金設定テーブル
+      const priceTable = `
+        <div style="margin-bottom: 10px;">
+          <div style="display:flex; justify-content:space-between; align-items:baseline; margin-bottom:4px;">
+            <strong style="font-size: 13px;">${escapeHtml(ev.name)} ${ev.memo ? `(${escapeHtml(ev.memo)})` : ''}</strong>
+            <span style="font-size: 10px; color:#475569;">${ev.date || ''}</span>
+          </div>
+          <table class="print-table w-full border-collapse bg-white text-[11px]">
+            <thead>
+              <tr class="bg-slate-200">
+                <th class="border border-slate-400 px-1.5 py-1">区分</th>
+                ${ev.items.map(i => `<th class="border border-slate-400 px-1.5 py-1">${escapeHtml(i.name)}</th>`).join('')}
+              </tr>
+            </thead>
+            <tbody>
+              ${CATEGORIES.map(c => `
+                <tr>
+                  <td class="border border-slate-400 px-1.5 py-0.5 font-bold bg-slate-50">${c.label}</td>
+                  ${ev.items.map(item => {
+                    const p = item.type === 'category' ? (item.prices?.[c.key] || 0) : (item.price || 0);
+                    return `<td class="border border-slate-400 px-1.5 py-0.5 text-right">${p.toLocaleString()}</td>`;
+                  }).join('')}
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+
+      // 2. 家庭別精算テーブル
+      const totals = {
+        att: { adult: 0, elem: 0, preschool: 0, infant: 0 },
+        items: {},
+        gross: 0,
+        deduction: 0,
+        final: 0
+      };
+      ev.items.forEach(i => { totals.items[i.id] = 0; });
+
+      const rowsHtml = activeMembers.map(m => {
+        const entry = ev.entries[m.id];
+        const att = entry?.attendance || {};
+        const t = calcMemberTotals(ev, entry);
+
+        CATEGORIES.forEach(c => { totals.att[c.key] += Number(att[c.key]) || 0; });
+        totals.gross += t.gross;
+        totals.deduction += t.deduction;
+        totals.final += t.final;
+
+        const itemCells = ev.items.map(item => {
+          const val = entry?.values?.[item.id];
+          if (item.type === 'fixed') {
+            const v = val ? 1 : 0;
+            totals.items[item.id] += v;
+            return `<td class="border border-slate-400 px-1 py-0.5 text-center">${v || ''}</td>`;
+          }
+          if (item.type === 'unit') {
+            const v = Number(val) || 0;
+            totals.items[item.id] += v;
+            return `<td class="border border-slate-400 px-1 py-0.5 text-center">${v || ''}</td>`;
+          }
+          // category
+          const cntSum = CATEGORIES.reduce((acc, c) => acc + (Number(val?.[c.key]) || 0), 0);
+          totals.items[item.id] += cntSum;
+          const detail = CATEGORIES.filter(c => (val?.[c.key] || 0) > 0).map(c => `${c.short}${val[c.key]}`).join(' ');
+          return `<td class="border border-slate-400 px-1 py-0.5 text-center" title="${detail}">${cntSum ? `${cntSum}<span class="text-[9px] text-slate-500 ml-0.5">(${detail})</span>` : ''}</td>`;
+        }).join('');
+
+        return `
+          <tr>
+            <td class="border border-slate-400 px-1.5 py-0.5 text-center">${escapeHtml(m.grade)}</td>
+            <td class="border border-slate-400 px-1.5 py-0.5 text-left font-bold">${escapeHtml(m.name)}</td>
+            ${CATEGORIES.map(c => `<td class="border border-slate-400 px-1 py-0.5 text-center">${att[c.key] || ''}</td>`).join('')}
+            ${itemCells}
+            <td class="border border-slate-400 px-1.5 py-0.5 text-right">${t.gross ? formatYen(t.gross) : ''}</td>
+            ${ev.useDeduction ? `<td class="border border-slate-400 px-1.5 py-0.5 text-right">${t.deduction ? formatYen(t.deduction) : ''}</td>` : ''}
+            <td class="border border-slate-400 px-1.5 py-0.5 text-right font-bold">${t.final ? formatYen(t.final) : ''}</td>
+            <td class="border border-slate-400 px-1 py-0.5 text-center">${entry?.paid ? '済' : ''}</td>
+          </tr>
+        `;
+      }).join('');
+
+      const mainTable = `
+        <table class="print-table w-full border-collapse bg-white text-[11px]">
+          <thead>
+            <tr class="bg-slate-200">
+              <th class="border border-slate-400 px-1.5 py-1">学年</th>
+              <th class="border border-slate-400 px-1.5 py-1">氏名</th>
+              ${CATEGORIES.map(c => `<th class="border border-slate-400 px-1 py-1">${c.short}</th>`).join('')}
+              ${ev.items.map(i => `<th class="border border-slate-400 px-1 py-1">${escapeHtml(i.name)}</th>`).join('')}
+              <th class="border border-slate-400 px-1.5 py-1">合計費用</th>
+              ${ev.useDeduction ? `<th class="border border-slate-400 px-1.5 py-1">積立控除</th>` : ''}
+              <th class="border border-slate-400 px-1.5 py-1">最終請求</th>
+              <th class="border border-slate-400 px-1 py-1">集金</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml}
+            <tr class="total-row bg-slate-100 font-bold">
+              <td colspan="2" class="border border-slate-400 px-1.5 py-1 text-center">合計</td>
+              ${CATEGORIES.map(c => `<td class="border border-slate-400 px-1 py-1 text-center">${totals.att[c.key]}</td>`).join('')}
+              ${ev.items.map(i => `<td class="border border-slate-400 px-1 py-1 text-center">${totals.items[i.id]}</td>`).join('')}
+              <td class="border border-slate-400 px-1.5 py-1 text-right">${formatYen(totals.gross)}</td>
+              ${ev.useDeduction ? `<td class="border border-slate-400 px-1.5 py-1 text-right">${formatYen(totals.deduction)}</td>` : ''}
+              <td class="border border-slate-400 px-1.5 py-1 text-right">${formatYen(totals.final)}</td>
+              <td class="border border-slate-400 px-1 py-1 text-center">-</td>
+            </tr>
+          </tbody>
+        </table>
+      `;
+
+      return priceTable + mainTable;
+    }
+
+    function renderExportTab() {
+      const html = buildFullTableHtml();
+      document.getElementById('screen-table-preview').innerHTML = html;
+      document.getElementById('print-only-container').innerHTML = html;
+    }
+
+    function triggerPrint() {
+      renderExportTab();
+      window.print();
+    }
+
+    // JSONバックアップ
+    function exportJsonBackup() {
+      const dataStr = JSON.stringify(state, null, 2);
+      const blob = new Blob([dataStr], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const dateStr = new Date().toISOString().slice(0, 10);
+      a.href = url;
+      a.download = `event_calc_backup_${dateStr}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('バックアップJSONを保存しました');
+    }
+
+    function importJsonBackup(event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const parsed = JSON.parse(e.target.result);
+          if (!parsed || !Array.isArray(parsed.events) || !Array.isArray(parsed.members)) {
+            throw new Error('Invalid format');
+          }
+          state = parsed;
+          if (!state.events.find(ev => ev.id === state.currentEventId)) {
+            state.currentEventId = state.events[0]?.id || null;
+          }
+          saveState();
+          renderAll();
+          showToast('バックアップデータを復元しました');
+        } catch (err) {
+          showToast('JSONファイルの形式が正しくありません');
+        }
+        event.target.value = '';
+      };
+      reader.readAsText(file);
+    }
+
+    function confirmResetSampleData() {
+      showConfirm(
+        '初期データにリセット',
+        '現在のデータをすべて消去し、初期サンプルデータ（2026年度野球部キャンプ）に戻しますか？',
+        () => {
+          state = createInitialSampleData();
+          saveState();
+          renderAll();
+          showToast('サンプルデータに戻しました');
+        }
+      );
+    }
+
+    // =========================================================================
+    // 共通モーダル・トースト
+    // =========================================================================
+    function closeModal(id) {
+      document.getElementById(id).classList.add('hidden');
+    }
+
+    function showConfirm(title, message, onOk) {
+      document.getElementById('confirm-title').textContent = title;
+      document.getElementById('confirm-message').textContent = message;
+      confirmCallback = onOk;
+      document.getElementById('confirm-ok-btn').onclick = () => {
+        closeModal('confirm-modal');
+        if (confirmCallback) confirmCallback();
+      };
+      document.getElementById('confirm-modal').classList.remove('hidden');
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.add('hidden'), 2400);
+    }
+
+    // =========================================================================
+    // 初期化
+    // =========================================================================
+    window.onload = function () {
+      loadState();
+      renderAll();
+    };
+  </script>
+</body>
+</html>
+```
